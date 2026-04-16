@@ -105,7 +105,51 @@ function db:validateSchema(schema)
     self.Dataflow:enqueue(query)
 end
 
-function db:query(query, callback)
+function db:prepare(query)
+    local dbInstance = self
+    local builder = {
+        bindings = {}
+    }
+
+    function builder:bind(b)
+        for k, v in pairs(b) do
+            self.bindings[k] = v
+        end
+        return self
+    end
+
+    function builder:exec(callback, errorCallback)
+        local err
+        local interpolated = string.gsub(query, ":([%w_]+)", function(key)
+            if self.bindings[key] == nil then
+                err = "Unbound reference: " .. key
+                return ""
+            end
+            local val = self.bindings[key]
+            if isstring(val) then
+                return "'" .. escape(dbInstance.Connection, val) .. "'"
+            else
+                return tostring(val)
+            end
+        end)
+
+        if err then
+            if errorCallback then
+                errorCallback(err)
+            else
+                dbInstance:logError(err)
+                error(err)
+            end
+            return
+        end
+
+        return dbInstance:query(interpolated, callback, errorCallback)
+    end
+
+    return builder
+end
+
+function db:query(query, callback, errorCallback)
     self:log("Querying: '" .. query .. "'")
 
     local q = self.Connection:query(query)
@@ -125,6 +169,9 @@ function db:query(query, callback)
 
             if self.Connection:status() ~= mysqloo.DATABASE_CONNECTED then
                 self:logError("Re-connection to database server failed.")
+                if errorCallback then
+                    errorCallback("Re-connection to database server failed.")
+                end
                 if callback then
                     callback(false)
                 end
@@ -142,6 +189,10 @@ function db:query(query, callback)
         if tries < self.MaxRetries then
             tries = tries + 1
             q:start()
+        else
+            if errorCallback then
+                errorCallback(err)
+            end
         end
     end
 

@@ -75,13 +75,56 @@ function db:validateSchema(schema)
     end
 end
 
-function db:query(query, callback)
+function db:prepare(query)
+    local dbInstance = self
+    local builder = {
+        bindings = {}
+    }
+
+    function builder:bind(b)
+        for k, v in pairs(b) do
+            self.bindings[k] = v
+        end
+        return self
+    end
+
+    function builder:exec(callback, errorCallback)
+        local err
+        local interpolated = string.gsub(query, ":([%w_]+)", function(key)
+            if self.bindings[key] == nil then
+                err = "Unbound reference: " .. key
+                return ""
+            end
+            return sql.SQLStr(self.bindings[key])
+        end)
+
+        if err then
+            if errorCallback then
+                errorCallback(err)
+            else
+                dbInstance:logError(err)
+                error(err)
+            end
+            return
+        end
+
+        return dbInstance:query(interpolated, callback, errorCallback)
+    end
+
+    return builder
+end
+
+function db:query(query, callback, errorCallback)
     self:log(query)
 
     local result = sql.Query(query)
 
     if result == false then
-        self:logError("Error in query: " .. query .. " ~ Error: " .. sql.LastError())
+        local errStr = "Error in query: " .. query .. " ~ Error: " .. sql.LastError()
+        self:logError(errStr)
+        if errorCallback then
+            errorCallback(sql.LastError())
+        end
     end
 
     if callback then
